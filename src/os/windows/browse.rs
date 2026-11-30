@@ -37,7 +37,7 @@ pub enum BrowseError {
     Utf8StringError(#[from] Utf8Error),
 }
 enum DnsRecord {
-    Ptr(String),
+    Ptr { name: String, ttl: DWORD },
     Srv { port: u16, hostname: String },
     Txt(HashMap<String, String>),
     A(Ipv4Addr),
@@ -68,11 +68,15 @@ fn services_from_record_list(start_record: PDNS_RECORD) -> Result<Service> {
     let mut current_record = start_record;
     while !current_record.is_null() {
         match DnsRecord::try_from(current_record) {
-            Ok(DnsRecord::Ptr(name)) => {
+            Ok(DnsRecord::Ptr { name, ttl }) => {
                 if let Some((name, regtype, domain)) = process_name(&name) {
                     service.name = name;
                     service.regtype = regtype;
                     service.domain = domain;
+                }
+                // Windows delivers a departing service as a PTR goodbye (TTL 0), with its SRV/TXT also at TTL 0
+                if ttl == 0 {
+                    service.event_type = ServiceEventType::Removed;
                 }
             }
             Ok(DnsRecord::Srv { port, hostname }) => {
@@ -111,8 +115,9 @@ impl TryFrom<PDNS_RECORD> for DnsRecord {
                 let data = (*record).Data.Ptr;
                 let name = U16CString::from_ptr_str(data.pNameHost);
                 let name = name.to_string_lossy();
-                trace!("PTR Name: {}", name);
-                Ok(DnsRecord::Ptr(name))
+                let ttl = (*record).dwTtl;
+                trace!("PTR Name: {} TTL: {}", name, ttl);
+                Ok(DnsRecord::Ptr { name, ttl })
             },
             DNS_TYPE_SRV => unsafe {
                 let data = (*record).Data.Srv;
@@ -259,5 +264,50 @@ pub fn browse(builder: ServiceBrowserBuilder) -> Result<ServiceBrowser> {
             context: tx,
             receiver: rx,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi::windows::DNS_RECORDW;
+
+    fn record(w_type: u32, ttl: DWORD) -> DNS_RECORDW {
+        let mut record: DNS_RECORDW = unsafe { std::mem::zeroed() };
+        record.wType = w_type as _;
+        record.dwTtl = ttl;
+        record
+    }
+
+    /// Builds the PTR + SRV list `DnsServiceBrowse` hands its callback for one service, every record with `ttl`, and
+    /// parses it like the callback does
+    fn browse_answer(ttl: DWORD) -> Service {
+        let mut ptr_name = to_utf16("My Service._http._tcp.local");
+        let mut srv_target = to_utf16("my-host.local");
+        let mut srv = record(DNS_TYPE_SRV, ttl);
+        srv.Data.Srv.pNameTarget = srv_target.as_mut_ptr();
+        srv.Data.Srv.wPort = 8080;
+        let mut ptr = record(DNS_TYPE_PTR, ttl);
+        ptr.Data.Ptr.pNameHost = ptr_name.as_mut_ptr();
+        ptr.pNext = &mut srv;
+        services_from_record_list(&mut ptr).unwrap()
+    }
+
+    #[test]
+    fn live_service_is_added() {
+        let service = browse_answer(120);
+        assert_eq!(service.event_type, ServiceEventType::Added);
+        assert_eq!(service.name, "My Service");
+        assert_eq!(service.regtype, "_http._tcp");
+        assert_eq!(service.port, 8080);
+    }
+
+    #[test]
+    fn goodbye_with_zero_ttl_is_removed() {
+        let service = browse_answer(0);
+        assert_eq!(service.event_type, ServiceEventType::Removed);
+        assert_eq!(service.name, "My Service");
+        assert_eq!(service.regtype, "_http._tcp");
+        assert_eq!(service.domain, "local");
     }
 }
