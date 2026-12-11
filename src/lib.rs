@@ -14,6 +14,8 @@ pub use crate::browse::{
     BrowseError, Service, ServiceBrowser, ServiceBrowserBuilder, ServiceEventType,
 };
 pub use crate::os::{RegisteredDnsService, RegistrationError};
+#[cfg(target_vendor = "apple")]
+pub use crate::os::{TxtChange, TxtQuery};
 pub use crate::register::DNSServiceBuilder;
 
 #[macro_use]

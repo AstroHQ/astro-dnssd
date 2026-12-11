@@ -616,7 +616,7 @@ unsafe fn resolve_callback_body(
     }
 }
 
-fn hash_from_txt(data: &[u8]) -> Result<HashMap<String, String>> {
+pub(super) fn hash_from_txt(data: &[u8]) -> Result<HashMap<String, String>> {
     let slice = data;
     let txt_len = slice.len() as u16;
     let txt_bytes = slice.as_ptr() as *const c_void;
