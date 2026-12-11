@@ -16,6 +16,7 @@ Minimal but friendly safe wrapper around dns-sd(Bonjour, mDNS, Zeroconf DNS) API
 - Service registration
 - TXTRecord support for service registration via HashMap
 - Service browsing
+- Following a service's TXT record as it changes (Apple platforms)
 
 ### Todo
 

@@ -11,6 +11,8 @@ pub use windows::{
 mod apple;
 #[cfg(target_vendor = "apple")]
 pub use apple::browse::resolve_socket_addrs;
+#[cfg(target_vendor = "apple")]
+pub use apple::txt_query::{TxtChange, TxtQuery, TxtQueryBuilder};
 #[cfg(any(feature = "win-bonjour", not(target_os = "windows")))]
 pub use apple::{
     browse::{browse, BrowseError, ServiceBrowser},

@@ -1,6 +1,8 @@
 pub mod browse;
 pub mod register;
 mod txt;
+#[cfg(target_vendor = "apple")]
+pub mod txt_query;
 
 /// Flags to OR in when a builder opts into peer-to-peer (AWDL) discovery/advertising
 #[cfg(target_vendor = "apple")]
