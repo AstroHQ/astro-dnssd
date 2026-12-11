@@ -17,12 +17,54 @@ pub struct TxtChange {
     pub interface_index: u32,
 }
 
+/// Builder for a [`TxtQuery`], allowing optionally specifying a domain and peer-to-peer interfaces with chaining
+pub struct TxtQueryBuilder {
+    name: String,
+    regtype: String,
+    domain: String,
+    peer_to_peer: bool,
+}
+
+impl TxtQueryBuilder {
+    /// Creates a query for the TXT record of the service `name` of type `regtype`, i.e. `_http._tcp`, in `local.`
+    pub fn new(name: &str, regtype: &str) -> TxtQueryBuilder {
+        TxtQueryBuilder {
+            name: String::from(name),
+            regtype: String::from(regtype),
+            domain: String::from("local."),
+            peer_to_peer: false,
+        }
+    }
+    /// Queries in `domain` instead of `local.`, i.e. the domain a browser reported for the service
+    pub fn with_domain(mut self, domain: &str) -> TxtQueryBuilder {
+        self.domain = String::from(domain);
+        self
+    }
+    /// Also queries over peer-to-peer interfaces such as AWDL, for a service a browser found with
+    /// [`ServiceBrowserBuilder::with_peer_to_peer`](crate::ServiceBrowserBuilder::with_peer_to_peer). Off by default.
+    ///
+    /// Sets `kDNSServiceFlagsIncludeP2P | kDNSServiceFlagsIncludeAWDL`. Keeping AWDL active has a cost on Wi-Fi
+    /// throughput/latency, so only enable it when needed.
+    pub fn with_peer_to_peer(mut self, enabled: bool) -> TxtQueryBuilder {
+        self.peer_to_peer = enabled;
+        self
+    }
+    /// Starts the query
+    pub fn start(self) -> Result<TxtQuery> {
+        TxtQuery::start(self)
+    }
+    /// Long-lived, so a unicast (wide-area) domain keeps reporting changes too; multicast queries always do
+    fn flags(&self) -> ffi::DNSServiceFlags {
+        ffi::kDNSServiceFlagsLongLivedQuery | super::peer_to_peer_flags(self.peer_to_peer)
+    }
+}
+
 /// What a [`TxtQuery`]'s callback heard and the query hasn't handed out yet
 type Heard = Vec<Result<TxtChange>>;
 
 /// Follows the TXT record of one service until dropped, through DNSServiceQueryRecord, which Apple's dns_sd.h advises
 /// over DNSServiceResolve for this. mDNSResponder reports the text it has at once, then each change: a new text as
-/// added, an old one as removed
+/// added, an old one as removed. Started with [`TxtQueryBuilder`]
 pub struct TxtQuery {
     raw: ffi::DNSServiceRef,
     /// What the callback heard, from `Box::into_raw` so its address stays the same for the C API; freed in Drop
@@ -30,10 +72,10 @@ pub struct TxtQuery {
 }
 
 impl TxtQuery {
-    /// Starts following the TXT record of the service `name` of type `regtype` (i.e. `_http._tcp`) in `domain`
-    /// (i.e. `local.`), on every interface
-    pub fn start(name: &str, regtype: &str, domain: &str) -> Result<Self> {
-        let full_name = full_name(name, regtype, domain)?;
+    /// Starts following the TXT record that `builder` names, on every interface
+    fn start(builder: TxtQueryBuilder) -> Result<Self> {
+        let full_name = full_name(&builder.name, &builder.regtype, &builder.domain)?;
+        let flags = builder.flags();
         let heard = Box::into_raw(Box::new(Heard::new()));
         let mut raw: ffi::DNSServiceRef = ptr::null_mut();
         // SAFETY: the call copies `full_name`. `heard` stays valid until Drop, which first deallocates `raw`, after
@@ -41,7 +83,7 @@ impl TxtQuery {
         let r = unsafe {
             ffi::DNSServiceQueryRecord(
                 &mut raw,
-                0,
+                flags,
                 0,
                 full_name.as_ptr(),
                 ffi::kDNSServiceType_TXT as _,
@@ -149,6 +191,17 @@ unsafe extern "C" fn query_callback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_query_is_long_lived_and_peer_to_peer_only_when_asked() {
+        let p2p = ffi::kDNSServiceFlagsIncludeP2P | ffi::kDNSServiceFlagsIncludeAWDL;
+        let default = TxtQueryBuilder::new("a", "_http._tcp").flags();
+        assert_eq!(default, ffi::kDNSServiceFlagsLongLivedQuery);
+        let with_p2p = TxtQueryBuilder::new("a", "_http._tcp")
+            .with_peer_to_peer(true)
+            .flags();
+        assert_eq!(with_p2p, ffi::kDNSServiceFlagsLongLivedQuery | p2p);
+    }
 
     #[test]
     fn a_dot_in_the_name_is_escaped() {

@@ -3,13 +3,14 @@
 
 #[cfg(target_vendor = "apple")]
 fn main() {
-    use astro_dnssd::TxtQuery;
+    use astro_dnssd::TxtQueryBuilder;
     use env_logger::Env;
     use std::time::{Duration, Instant};
 
     env_logger::Builder::from_env(Env::default().default_filter_or("info")).init();
-    let mut query =
-        TxtQuery::start("update-txt", "_http._tcp", "local.").expect("failed to start query");
+    let mut query = TxtQueryBuilder::new("update-txt", "_http._tcp")
+        .start()
+        .expect("failed to start query");
     let end = Instant::now() + Duration::from_secs(30);
     while Instant::now() < end {
         for change in query
